@@ -771,7 +771,7 @@ function openCreate() {
   let pockets = 9, pages = 20, who = store.who || '';
   const m = openModal(`<div class="mhead"><h2>New binder</h2><button class="icon-btn" data-close aria-label="Close">✕</button></div>
     <div class="box">
-      <label class="field"><span>Name</span><input class="inp" id="nName" maxlength="60" placeholder="e.g. My favorite cards"></label>
+      <label class="field"><span>Name</span><input class="inp" id="nName" maxlength="60" placeholder="e.g. My favorite cards" enterkeyhint="go"></label>
       ${(store.members || []).length ? `<div class="field"><span>Whose binder?</span><div class="chips" id="nWho"><button data-w="" class="${store.who ? '' : 'on'}">Everyone</button>${store.members.map(x => `<button data-w="${x.id}" class="${store.who === x.id ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div></div>` : ''}
       <div class="field"><span>Pockets on each page</span>
         <div class="pick3" id="nPk">${[4, 9, 12].map(p => `<button class="pickopt ${p === pockets ? 'on' : ''}" data-p="${p}">${miniGrid(p)}${p}-pocket</button>`).join('')}</div></div>
@@ -789,6 +789,7 @@ function openCreate() {
     nb.member = who || null;
     store.binders.push(nb); store.cur = nb.id; save(); closeModal(); go('binder');
   };
+  $('#nName', m).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); $('#nGo', m).click(); } };
   setTimeout(() => $('#nName', m)?.focus(), 50);
 }
 function renderBanner() {
@@ -1009,6 +1010,13 @@ function confirmBox(title, msg, okLabel, fn) {
   $('#cOK', m).onclick = () => { closeModal(); fn(); };
 }
 let toastT;
+// Enter in a plain text box closes the phone keyboard (boxes with their own Enter action handle it first)
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing) return;
+  const t = e.target;
+  if (!(t instanceof HTMLInputElement) || t.closest('form') || ['checkbox', 'radio', 'button', 'submit', 'file'].includes(t.type)) return;
+  e.preventDefault(); t.blur();
+});
 function toast(msg, action) {
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -1067,6 +1075,15 @@ function pendingItems() {
 }
 function refreshPreview() {
   const box = $('#addPreview'), go = $('#addGo'); if (!box) return;
+  const mr = A.multi && A.multi();
+  if (mr) {
+    const b = cur(), L = layout(b, mr.items);
+    box.className = L.used > L.cap ? 'preview bad' : 'preview';
+    box.innerHTML = L.used > L.cap ? `${ic('warn')} <b>${esc(mr.label)} won't all fit.</b> ${adviceText(b, fitAdvice(b, L))} You can still add them and fix it later.`
+      : `✓ <b>${esc(mr.label)}</b>, each right before its type. Cards after each one move along.`;
+    go.disabled = false; return;
+  }
+  if (A.multi) { box.className = 'preview idle'; box.textContent = 'Pick a set and the energy types to add.'; go.disabled = true; return; }
   const r = pendingItems();
   if (!r) { box.className = 'preview idle'; box.textContent = 'Pick something to add.'; go.disabled = true; return; }
   const b = cur(), idx = insertIndex(b, $('#aPos').value);
@@ -1091,6 +1108,8 @@ function refreshPreview() {
   go.textContent = L.used > L.cap ? 'Add anyway' : 'Add to binder';
 }
 function doAdd() {
+  const mr = A.multi && A.multi();
+  if (mr) { const b = cur(); b.items = mr.items; closeModal(); commit(`Added ${mr.label}`); return; }
   const r = pendingItems(); if (!r) return;
   const b = cur(), sec = uid(), idx = insertIndex(b, $('#aPos').value);
   b.sections[sec] = { label: r.label, ...(r.kind ? { kind: r.kind } : {}) };
@@ -1128,7 +1147,8 @@ async function setPicker(el, onPick) {
 function loadingInto(el, msg) { el.innerHTML = `<div class="muted small" style="padding:8px">${msg}</div>`; }
 
 function showAddTab() {
-  const body = $('#addBody'); A.build = null;
+  const body = $('#addBody'); A.build = null; A.multi = null;
+  const where = $('.where'); if (where) where.hidden = false;
   const pos = $('#aPos');
   if (!A.posTouched && pos) pos.value = A.tab === 'title' && pos.querySelector('[value=start]') ? 'start' : 'end';
   refreshPreview();
@@ -1217,15 +1237,51 @@ function showAddTab() {
   }
   if (t === 'energy') {
     const n = {};
-    body.innerHTML = `<div class="panel"><p class="small muted" style="margin-top:0">Basic energy cards. Choose how many of each.</p>${ENERGY.map(([e, c]) => `<div class="erow"><span class="dot" style="background:${c}"><img src="${ENERGY_IMG[e]}" alt="" onerror="this.remove()"></span><b>${e}</b><button class="icon-btn" data-e="${e}" data-d="-1">−</button><span class="qty" id="en-${e}">0</span><button class="icon-btn" data-e="${e}" data-d="1">＋</button></div>`).join('')}</div>`;
+    const sets = sectionOrder(cur()).filter(sec => isSetSec(cur(), sec));
+    let mode = A.energyMode && sets.length ? A.energyMode : 'count', setSec = sets[0], typeMap = null, pickTypes = null;
+    const draw = () => {
+      body.innerHTML = `<div class="seg" id="enMode" style="margin-bottom:12px"><button data-m="count" class="${mode === 'count' ? 'on' : ''}">Choose how many</button><button data-m="types" class="${mode === 'types' ? 'on' : ''}">Before each type in a set</button></div>`
+        + (mode === 'count'
+          ? `<div class="panel"><p class="small muted" style="margin-top:0">Basic energy cards. Choose how many of each.</p>${ENERGY.map(([e, c]) => `<div class="erow"><span class="dot" style="background:${c}"><img src="${ENERGY_IMG[e]}" alt="" onerror="this.remove()"></span><b>${e}</b><button class="icon-btn" data-e="${e}" data-d="-1">−</button><span class="qty" id="en-${e}">${n[e] || 0}</span><button class="icon-btn" data-e="${e}" data-d="1">＋</button></div>`).join('')}</div>`
+          : `<div class="panel">${sets.length ? `<label class="field"><span>Which set?</span><select class="inp" id="enSet">${sets.map(sec => `<option value="${sec}" ${sec === setSec ? 'selected' : ''}>${esc(cur().sections[sec].label || 'Set')}</option>`).join('')}</select></label>
+              <div id="enTypes"><p class="small muted">Checking which types are in this set…</p></div>
+              <p class="small muted" style="margin-bottom:0">Puts one basic energy card in front of each type's Pokémon, like Fire energy before the first Fire Pokémon. Colorless and Dragon Pokémon don't have a basic energy, so they're skipped.</p>`
+            : `<p class="small muted" style="margin:0">Add a whole set first, then come back here to put energy cards before each type.</p>`}</div>`);
+      $('.where').hidden = mode === 'types';
+      $$('#enMode button', body).forEach(btn => btn.onclick = () => { mode = A.energyMode = btn.dataset.m; draw(); refreshPreview(); });
+      if (mode === 'types' && sets.length) { $('#enSet', body).onchange = e => { setSec = e.target.value; loadTypes(); }; loadTypes(); }
+    };
+    const loadTypes = async () => {
+      typeMap = null; pickTypes = null; refreshPreview();
+      const b = cur(), sec = setSec, first = b.items.find(x => x.sec === sec && x.k === 'card');
+      try { typeMap = await setTypes(first.set); } catch (e) { $('#enTypes', body).innerHTML = `<p class="small" style="color:var(--need)">Couldn't check the card types. Check your connection and try again.</p>`; return; }
+      if (sec !== setSec) return;
+      const plan = energyPlan(b, sec, typeMap);
+      pickTypes = new Set(plan.filter(p => !p.has).map(p => p.type));
+      $('#enTypes', body).innerHTML = plan.length ? `<div class="blist">${plan.map(p => `<label class="erow" style="cursor:pointer"><span class="dot" style="background:${ENERGY.find(x => x[0] === p.type)[1]}"><img src="${ENERGY_IMG[p.type]}" alt="" onerror="this.remove()"></span><b>${p.type}</b><span class="small muted" style="flex:1">${p.has ? 'already has one' : `before ${esc(p.firstName)} · ${plural(p.count, 'card')}`}</span><input type="checkbox" data-ty="${p.type}" ${p.has ? 'disabled' : 'checked'} style="width:22px;height:22px;accent-color:var(--accent)"></label>`).join('')}</div>`
+        : `<p class="small muted">No Pokémon with a basic energy type found in this set.</p>`;
+      $$('[data-ty]', body).forEach(cb => cb.onchange = () => { cb.checked ? pickTypes.add(cb.dataset.ty) : pickTypes.delete(cb.dataset.ty); refreshPreview(); });
+      refreshPreview();
+    };
     body.onclick = e => {
       const btn = e.target.closest('[data-e]'); if (!btn) return;
       const k = btn.dataset.e; n[k] = Math.max(0, (n[k] || 0) + +btn.dataset.d); $(`#en-${k}`).textContent = n[k]; refreshPreview();
     };
     A.build = () => {
+      if (mode === 'types') return null;
       const items = []; ENERGY.forEach(([e]) => { for (let i = 0; i < (n[e] || 0); i++) items.push({ k: 'energy', type: e }); });
       return items.length ? { label: `Energy (${items.length})`, items } : null;
     };
+    A.multi = () => {
+      if (mode !== 'types' || !typeMap || !pickTypes || !pickTypes.size) return null;
+      const b = cur(), plan = energyPlan(b, setSec, typeMap).filter(p => !p.has && pickTypes.has(p.type));
+      if (!plan.length) return null;
+      const items = b.items.slice();
+      plan.slice().sort((x, y) => b.items.indexOf(y.before) - b.items.indexOf(x.before))   // insert from the back so places don't shift
+        .forEach(p => items.splice(items.indexOf(p.before), 0, { k: 'energy', type: p.type, sec: setSec }));
+      return { label: `${plural(plan.length, 'energy card')} in ${b.sections[setSec].label || 'the set'}`, items, count: plan.length };
+    };
+    draw();
   } else body.onclick = null;
   if (t === 'title') {
     // one simple form: pick a design (or a whole sheet), name it, tick "whole page" if you want
@@ -1405,6 +1461,30 @@ function dropIndex(b, from, target) {
   return { at: best + 1, sec: best >= 0 ? b.items[best].sec : b.items[0].sec, before: false };
 }
 /* Is this part of the binder a set in number order? (whole sets and card ranges) */
+// Which basic-energy type each card in a set is. One small request per type; remembered per set.
+const TYPE_CACHE = {};
+async function setTypes(setId) {
+  if (TYPE_CACHE[setId]) return TYPE_CACHE[setId];
+  try { const c = JSON.parse(localStorage.getItem('binderBlueprint.types.' + setId) || 'null'); if (c) return (TYPE_CACHE[setId] = c); } catch (e) {}
+  const map = {};
+  const lists = await Promise.all(ENERGY.map(([t]) => fetch(`${API}/cards?set.id=eq:${encodeURIComponent(setId)}&types=${t}`).then(r => { if (!r.ok) throw new Error('types'); return r.json(); })));
+  lists.forEach((list, k) => (list || []).forEach(c => { if (!(c.localId in map)) map[c.localId] = ENERGY[k][0]; }));
+  TYPE_CACHE[setId] = map;
+  try { localStorage.setItem('binderBlueprint.types.' + setId, JSON.stringify(map)); } catch (e) {}
+  return map;
+}
+// For each type in this set section: its first Pokémon (the energy goes right before it), how many there are,
+// and whether an energy of that type is already sitting in front of it.
+function energyPlan(b, sec, typeMap) {
+  const out = {};
+  b.items.forEach((it, i) => {
+    if (it.sec !== sec || it.k !== 'card') return;
+    const t = typeMap[it.num]; if (!t) return;
+    if (!out[t]) { const prev = b.items[i - 1]; out[t] = { type: t, before: it, firstName: it.name, count: 0, has: !!(prev && prev.k === 'energy' && prev.type === t) }; }
+    out[t].count++;
+  });
+  return ENERGY.map(([t]) => out[t]).filter(Boolean);
+}
 function isSetSec(b, sec) {
   const m = b.sections[sec]; if (!m) return false;
   if (m.kind) return m.kind === 'set';
