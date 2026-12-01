@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content,viewport-fit=cover">
 <title>Binder Blueprint</title>
 <meta name="description" content="Plan your real trading card binder before you sleeve a single card.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -92,6 +92,10 @@ svg.i{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none}
 .steps i{font-style:normal;width:30px;height:30px;border-radius:50%;background:var(--sunk);color:var(--fg);display:grid;place-items:center;font:800 14px var(--body)}
 .btile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;align-items:center;text-align:left;width:100%}
 .btile b{font-size:17px;display:block}
+.blist-home{display:flex;flex-direction:column;gap:inherit;gap:12px}
+.btile.pressing{transform:scale(.98);transition:transform .2s}
+.btile.lifted{opacity:.35;outline:2px dashed var(--accent);outline-offset:2px}
+.btile.ghost{position:fixed;z-index:60;pointer-events:none;box-shadow:0 12px 30px rgba(0,0,0,.35);margin:0}
 .btile .meter{grid-column:1/-1;margin:0}
 .btile .go{color:var(--accent);font-weight:800;font-size:20px}
 .foot{font-size:12px;color:var(--muted);text-align:center;margin:8px 0 0}
@@ -274,6 +278,8 @@ main{display:flex;flex-direction:column;gap:14px}
 .havebtn.on{background:var(--have-bg);color:var(--have);border-color:var(--have)}
 .havebtn.off{background:var(--need-bg);color:var(--need);border-color:var(--need)}
 .toast{pointer-events:none}
+/* phones that draw the page under the clock/battery bar: keep the page below it */
+body::before{content:"";display:block;height:env(safe-area-inset-top,0px)}
 .toast button{pointer-events:auto;margin-left:12px;border:0;background:transparent;color:var(--accent);font:800 15px var(--body);padding:4px 6px;text-decoration:underline}
 #ins-print{display:none}
 .hint{margin:0;text-align:center;font-size:12px;color:var(--muted)}
@@ -744,6 +750,11 @@ function render() {
   document.documentElement.style.setProperty('--zoom', 1);
   ({ home: renderHome, inserts: renderInserts, binder: renderBinder, contents: renderContents, guide: renderGuide, setup: renderSetup })[tab]();
 }
+// Binders in the order you dragged them into (new ones go at the end)
+function orderedBinders() {
+  const pos = new Map((store.binderOrder || []).map((id, k) => [id, k]));
+  return store.binders.map((b, k) => [b, pos.has(b.id) ? pos.get(b.id) : 1e6 + k]).sort((x, y) => x[1] - y[1]).map(x => x[0]);
+}
 function renderHome() {
   const steps = `<div class="steps"><div><i>1</i>Pick your binder</div><div><i>2</i>Add your cards</div><div><i>3</i>Print &amp; sleeve</div></div>`;
   if (!store.binders.length) {
@@ -754,14 +765,14 @@ function renderHome() {
   }
   const ms = store.members || [];
   if (store.who && !ms.some(x => x.id === store.who)) store.who = '';
-  const list = store.binders.filter(x => !store.who || x.member === store.who);
+  const list = orderedBinders().filter(x => !store.who || x.member === store.who);
   const chips = ms.length ? `<div class="chips chiprow"><button data-who="" class="${!store.who ? 'on' : ''}">Everyone</button>${ms.map(x => `<button data-who="${x.id}" class="${store.who === x.id ? 'on' : ''}">${esc(x.name)}</button>`).join('')}<button data-act="family">${ic('pencil')} Family</button></div>` : '';
   const nudge = !Sync.user && !Sync.hasStoredSession() ? `<div class="nudge"><p>Sign in to keep your binders safe and use them on any device.</p><button class="btn sm" data-act="signin">Sign in</button></div>` : '';
-  $('#main').innerHTML = `<div class="home">${chips}${list.length ? '' : `<p class="intro">No binders for ${esc(memberName(store.who) || 'them')} yet.</p>`}${list.map(x => {
+  $('#main').innerHTML = `<div class="home">${chips}${list.length ? '' : `<p class="intro">No binders for ${esc(memberName(store.who) || 'them')} yet.</p>`}<div class="blist-home">${list.map(x => {
       const L = layout(x), cards = x.items.filter(i => i.k === 'card'), own = cards.filter(c => c.own).length, who = memberName(x.member);
       return `<button class="btile" data-open="${x.id}">${miniGrid(x.pockets)}<span>${who ? `<span class="mtag">${esc(who)}</span>` : ''}<b>${esc(x.name)}</b><span class="small muted">${x.pockets}-pocket · ${x.pages} pages${cards.length ? ` · ${own}/${cards.length} cards` : ' · empty'}</span></span><span class="go">›</span>
         <span class="meter${L.used > L.cap ? ' over' : ''}"><i style="width:${Math.min(100, Math.round(L.used / L.cap * 100))}%"></i></span></button>`;
-    }).join('')}
+    }).join('')}</div>${list.length > 1 ? '<p class="small muted" style="margin:-4px 0 0;text-align:center">Hold a binder and drag it to change the order.</p>' : ''}
     <div class="drow" style="margin:0"><button class="btn primary" data-act="create">${ic('plus')} Create a binder</button>${ms.length ? '' : '<button class="btn ghost" data-act="family">Add family members</button>'}</div>
     ${nudge}
     <button class="btile tool" data-act="inserts"><span class="ticon">${ic('scissors')}</span><span><b>Title &amp; divider cards</b><span class="small muted">Make your own inserts and print them at card size</span></span><span class="go">›</span></button></div>
@@ -789,7 +800,14 @@ function openCreate() {
     nb.member = who || null;
     store.binders.push(nb); store.cur = nb.id; save(); closeModal(); go('binder');
   };
-  $('#nName', m).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); $('#nGo', m).click(); } };
+  // Enter: close the keyboard and move on to choosing the binder size
+  $('#nName', m).onkeydown = e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); e.target.blur();
+    const next = $('#nPk .pickopt.on', m) || $('#nPk .pickopt', m);
+    next?.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    next?.focus({ preventScroll: true });
+  };
   setTimeout(() => $('#nName', m)?.focus(), 50);
 }
 function renderBanner() {
@@ -1558,6 +1576,81 @@ document.addEventListener('pointercancel', e => { if (DRAG.el && e.pointerId ===
 // While a card is lifted, stop the page from scrolling under the finger.
 document.addEventListener('touchmove', e => { if (DRAG.active) e.preventDefault(); }, { passive: false });
 document.addEventListener('contextmenu', e => { if (e.target.closest('.page .pk')) e.preventDefault(); });
+
+/* ---------------- reorder binders on My binders ----------------
+   Hold a binder (or drag it with a mouse) and move it up or down. The order is saved to the account. */
+const HD = { el: null, id: null, type: '', x0: 0, y0: 0, x: 0, y: 0, timer: 0, active: false, ghost: null, dy: 0, raf: 0 };
+function hdReset() {
+  clearTimeout(HD.timer); cancelAnimationFrame(HD.raf);
+  HD.ghost?.remove(); HD.el?.classList.remove('lifted', 'pressing');
+  document.body.classList.remove('dragging');
+  Object.assign(HD, { el: null, id: null, active: false, ghost: null });
+}
+function hdLift() {
+  const el = HD.el; if (!el) return;
+  HD.active = true; el.classList.remove('pressing');
+  const r = el.getBoundingClientRect(), g = el.cloneNode(true);
+  g.className = 'btile ghost'; g.removeAttribute('data-open');
+  Object.assign(g.style, { width: r.width + 'px', left: r.left + 'px', top: '0px' });
+  HD.dy = HD.y - r.top; document.body.appendChild(g); HD.ghost = g;
+  el.classList.add('lifted'); document.body.classList.add('dragging');
+  try { navigator.vibrate?.(12); } catch (e) {}
+  hdMove(); hdLoop();
+}
+function hdMove() {
+  if (!HD.ghost) return;
+  HD.ghost.style.transform = `translateY(${HD.y - HD.dy}px) scale(1.02)`;
+  // slide the lifted binder past whichever binder the finger is over
+  const list = HD.el.parentElement, tiles = [...list.querySelectorAll('.btile[data-open]')];
+  for (const t of tiles) {
+    if (t === HD.el) continue;
+    const r = t.getBoundingClientRect();
+    if (HD.y > r.top && HD.y < r.bottom) {
+      const after = HD.y > r.top + r.height / 2;
+      if (after && t.nextElementSibling !== HD.el) { t.after(HD.el); try { navigator.vibrate?.(5); } catch (e) {} }
+      else if (!after && t.previousElementSibling !== HD.el) { t.before(HD.el); try { navigator.vibrate?.(5); } catch (e) {} }
+      break;
+    }
+  }
+}
+function hdLoop() {   // scroll when the finger is near the top or bottom
+  if (!HD.active) return;
+  const edge = 80; let v = 0;
+  if (HD.y < edge) v = -Math.ceil((edge - HD.y) / 6); else if (HD.y > innerHeight - edge) v = Math.ceil((HD.y - (innerHeight - edge)) / 6);
+  if (v) { scrollBy(0, v); hdMove(); }
+  HD.raf = requestAnimationFrame(hdLoop);
+}
+function hdDrop() {
+  const shown = [...HD.el.parentElement.querySelectorAll('.btile[data-open]')].map(t => t.dataset.open);
+  const full = orderedBinders().map(b => b.id), slots = new Set(shown);
+  let k = 0; const next = full.map(id => slots.has(id) ? shown[k++] : id);   // only the binders you can see move
+  if (next.join() === full.join()) return;
+  store.binderOrder = next; save(); toast('Binder order saved.');
+}
+$('#main').addEventListener('pointerdown', e => {
+  if (tab !== 'home' || e.button > 0 || HD.el) return;
+  const el = e.target.closest('.btile[data-open]'); if (!el || !el.parentElement.querySelectorAll('.btile[data-open]')[1]) return;
+  Object.assign(HD, { el, id: e.pointerId, type: e.pointerType, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
+  if (e.pointerType !== 'mouse') { el.classList.add('pressing'); HD.timer = setTimeout(hdLift, HOLD_MS + 140); }
+});
+document.addEventListener('pointermove', e => {
+  if (!HD.el || e.pointerId !== HD.id) return;
+  HD.x = e.clientX; HD.y = e.clientY;
+  if (!HD.active) {
+    const moved = Math.hypot(HD.x - HD.x0, HD.y - HD.y0);
+    if (HD.type === 'mouse') { if (moved > 6) hdLift(); } else if (moved > 10) hdReset();   // a scroll, not a hold
+    return;
+  }
+  e.preventDefault(); hdMove();
+});
+document.addEventListener('pointerup', e => {
+  if (!HD.el || e.pointerId !== HD.id) return;
+  if (HD.active) { DRAG.justDropped = true; setTimeout(() => DRAG.justDropped = false, 60); hdDrop(); }
+  hdReset();
+});
+document.addEventListener('pointercancel', e => { if (HD.el && e.pointerId === HD.id) { hdReset(); render(); } });
+document.addEventListener('touchmove', e => { if (HD.active) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', e => { if (e.target.closest('.btile[data-open]')) e.preventDefault(); });
 
 /* ---------------- insert maker ----------------
    Title / divider cards at real card size (2.5 × 3.5 in), 9 to a letter sheet.
@@ -2739,15 +2832,16 @@ const Sync = {
         changed = true;
       }
       // account: family members + title-card sheet
-      const { data: acc } = await this.sb.from('account_data').select('members,inserts,version').maybeSingle();
+      const { data: acc } = await this.sb.from('account_data').select('members,inserts,binder_order,version').maybeSingle();
       const ma = this.meta.account;
       if (acc && (!ma || acc.version > ma.v)) {
-        const localSig = hashStr(JSON.stringify([store.members || [], ...insSig(ins)]));
+        const localSig = hashStr(JSON.stringify([store.members || [], ...insSig(ins), store.binderOrder || []]));
         const unchanged = ma && localSig === ma.sig;
         if (unchanged || !ma) {
           const mem = new Map((acc.members || []).map(x => [x.id, x]));
           if (!unchanged) (store.members || []).forEach(x => { if (!mem.has(x.id)) mem.set(x.id, x); });   // first sign-in: keep both
           store.members = [...mem.values()];
+          if (acc.binder_order?.length) store.binderOrder = acc.binder_order;
           if (acc.inserts && (unchanged || (insWorking().every(slotEmpty) && !(ins.saved || []).length))) { ins = acc.inserts; saveInsLocal(); }
         } else {
           const mem = new Map((acc.members || []).map(x => [x.id, x]));
@@ -2757,7 +2851,7 @@ const Sync = {
           const extra = (acc.inserts?.saved || []).filter(x => !have.has(x.id));
           if (extra.length) { ins.saved = [...(ins.saved || []), ...extra]; saveInsLocal(); }
         }
-        this.meta.account = { v: acc.version, sig: hashStr(JSON.stringify([acc.members || [], ...insSig(acc.inserts)])) };
+        this.meta.account = { v: acc.version, sig: hashStr(JSON.stringify([acc.members || [], ...insSig(acc.inserts), acc.binder_order || []])) };
         changed = true;
       }
       this.saveMeta();
@@ -2828,8 +2922,8 @@ const Sync = {
     return this.pushBinder(b, tries + 1);
   },
   async pushAccount(tries = 0) {
-    const payload = { members: store.members || [], inserts: ins };
-    const sig = hashStr(JSON.stringify([payload.members, ...insSig(ins)])), m = this.meta.account;
+    const payload = { members: store.members || [], inserts: ins, binder_order: store.binderOrder || [] };
+    const sig = hashStr(JSON.stringify([payload.members, ...insSig(ins), payload.binder_order])), m = this.meta.account;
     if (m && m.sig === sig) return;
     if (!m) {
       const { error } = await this.sb.from('account_data').insert(payload);
