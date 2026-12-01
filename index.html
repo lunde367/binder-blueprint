@@ -1248,6 +1248,7 @@ function showAddTab() {
               <p class="small muted" style="margin-bottom:0">Puts one basic energy card in front of each type's Pokémon, like Fire energy before the first Fire Pokémon. Colorless and Dragon Pokémon don't have a basic energy, so they're skipped.</p>`
             : `<p class="small muted" style="margin:0">Add a whole set first, then come back here to put energy cards before each type.</p>`}</div>`);
       $('.where').hidden = mode === 'types';
+      A.multi = mode === 'types' ? multiFn : null;   // only the by-type mode adds in several places
       $$('#enMode button', body).forEach(btn => btn.onclick = () => { mode = A.energyMode = btn.dataset.m; draw(); refreshPreview(); });
       if (mode === 'types' && sets.length) { $('#enSet', body).onchange = e => { setSec = e.target.value; loadTypes(); }; loadTypes(); }
     };
@@ -1272,7 +1273,7 @@ function showAddTab() {
       const items = []; ENERGY.forEach(([e]) => { for (let i = 0; i < (n[e] || 0); i++) items.push({ k: 'energy', type: e }); });
       return items.length ? { label: `Energy (${items.length})`, items } : null;
     };
-    A.multi = () => {
+    const multiFn = () => {
       if (mode !== 'types' || !typeMap || !pickTypes || !pickTypes.size) return null;
       const b = cur(), plan = energyPlan(b, setSec, typeMap).filter(p => !p.has && pickTypes.has(p.type));
       if (!plan.length) return null;
