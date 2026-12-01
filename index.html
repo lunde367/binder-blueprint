@@ -289,13 +289,20 @@ body::before{content:"";display:block;height:env(safe-area-inset-top,0px)}
 .pk.pressing{transform:scale(.94);transition:transform .25s ease}
 .pk.lifted{opacity:.2}
 .pk.ghost{position:fixed;z-index:80;pointer-events:none;box-shadow:0 14px 30px rgba(0,0,0,.45);border-radius:6px;opacity:.95}
-.pk.drop-target{outline:3px solid var(--accent);outline-offset:-1px;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 30%,transparent)}
+.pk.drop-target{outline:3px dashed var(--accent);outline-offset:-1px}
+.pk.drop-before,.pk.drop-after{transition:transform .12s}
+.pk.drop-before{transform:translateX(5px)}
+.pk.drop-after{transform:translateX(-5px)}
+#dropbar{position:fixed;z-index:90;width:6px;border-radius:3px;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 35%,transparent),0 0 14px var(--accent);pointer-events:none;display:none}
+body.dragging #dropbar.on{display:block}
 body.dragging,body.dragging *{cursor:grabbing!important}
-#trash{position:fixed;left:0;right:0;bottom:0;height:calc(84px + env(safe-area-inset-bottom,0px));padding-bottom:env(safe-area-inset-bottom,0px);z-index:70;display:flex;align-items:center;justify-content:center;gap:10px;background:var(--need-bg);color:var(--need);border-top:2px dashed var(--need);font:700 16px var(--body);transform:translateY(110%);transition:transform .18s ease,background .12s}
-#trash svg{width:26px;height:26px}
-body.dragging #trash{transform:none}
-#trash.hot{background:var(--need);color:#fff;border-top-style:solid}
-#trash.hot svg{transform:scale(1.2)}
+#trash{position:fixed;left:max(16px,env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));width:64px;height:64px;border-radius:50%;z-index:70;display:grid;place-items:center;background:var(--need-bg);color:var(--need);border:2px dashed var(--need);box-shadow:0 6px 18px rgba(0,0,0,.3);transform:scale(0);opacity:0;transition:transform .18s ease,opacity .18s,background .12s}
+#trash svg{width:28px;height:28px;transition:transform .12s}
+#trash span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+body.dragging #trash{transform:none;opacity:1}
+body.dragging .fab{opacity:0;pointer-events:none}
+#trash.hot{background:var(--need);color:#fff;border-style:solid;transform:scale(1.18)}
+#trash.hot svg{transform:scale(1.1)}
 body.dragging .fab,body.dragging .zoomer{visibility:hidden}
 .pk.just-dropped{animation:pop .4s ease}
 @keyframes pop{0%{transform:scale(1.15)}100%{transform:scale(1)}}
@@ -462,7 +469,7 @@ input[type=range]{width:100%;accent-color:var(--accent);padding:0;border:0;backg
   <main id="main"></main>
 </div>
 <button class="fab" id="fab"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add</button>
-<div id="trash" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Drop here to remove</span></div>
+<div id="dropbar" aria-hidden="true"></div><div id="trash" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Drop here to remove</span></div>
 <div id="modal-root"></div>
 <div id="ins-print"></div>
 <style id="pagestyle"></style>
@@ -844,7 +851,7 @@ function renderBinder() {
         <button data-tap="details" class="${store.tapMode === 'details' ? 'on' : ''}">Tap to open</button>
         <button data-tap="own" class="${store.tapMode === 'own' ? 'on' : ''}">Tap to mark ✓</button>
       </div>
-    </div><p class="hint">Hold a card, then drag it to move it, or drop it on the bin at the bottom to remove it.</p><div class="spreads${z.stacked ? ' stacked' : ''}" style="--pw:${z.pw}px;--zoom:${z.text}">`;
+    </div><p class="hint">Hold a card, then drag it between two cards to move it, or onto the trash button to remove it.</p><div class="spreads${z.stacked ? ' stacked' : ''}" style="--pw:${z.pw}px;--zoom:${z.text}">`;
   if (b.spreads) {
     const groups = [[-1, 0]];
     for (let s = 1; s < total; s += 2) groups.push([s, s + 1]);
@@ -1426,7 +1433,8 @@ function dragReset() {
   cancelAnimationFrame(DRAG.raf);
   DRAG.ghost?.remove();
   DRAG.el?.classList.remove('lifted', 'pressing');
-  $$('.drop-target').forEach(x => x.classList.remove('drop-target'));
+  $$('.drop-target,.drop-before,.drop-after').forEach(x => x.classList.remove('drop-target', 'drop-before', 'drop-after'));
+  $('#dropbar')?.classList.remove('on');
   document.body.classList.remove('dragging');
   $('#trash').classList.remove('hot');
   Object.assign(DRAG, { el: null, i: -1, id: null, active: false, ghost: null, target: null, trash: false });
@@ -1448,36 +1456,49 @@ function dragLift() {
 }
 function dragMoveGhost() {
   if (!DRAG.ghost) return;
-  DRAG.ghost.style.transform = `translate(${DRAG.x - DRAG.dx}px, ${DRAG.y - DRAG.dy}px) rotate(-3deg) scale(1.08)`;
+  const lift = DRAG.type === "mouse" ? 0 : DRAG.ghost.offsetHeight * 0.75 + 14;   // under a finger, float above it so you can see where it goes
+  DRAG.ghost.style.transform = `translate(${DRAG.x - DRAG.dx}px, ${DRAG.y - DRAG.dy - lift}px) rotate(-3deg) scale(1.08)`;
   const under = document.elementFromPoint(DRAG.x, DRAG.y);
   const overTrash = !!(under && under.closest('#trash'));
   if (overTrash !== DRAG.trash) { DRAG.trash = overTrash; $('#trash').classList.toggle('hot', overTrash); if (overTrash) try { navigator.vibrate?.(8); } catch (e) {} }
-  const t = overTrash ? null : under && under.closest('.page .pk');
-  if (t !== DRAG.target) {
-    DRAG.target?.classList.remove('drop-target');
-    DRAG.target = t && t !== DRAG.el ? t : null;
-    DRAG.target?.classList.add('drop-target');
+  const t0 = overTrash ? null : under && under.closest('.page .pk');
+  // in the small gaps between pockets or pages, keep the last spot instead of flickering off
+  if (!t0 && !overTrash && under && under.closest('.spreads, .page') && DRAG.target) return;
+  const t = t0 && t0 !== DRAG.el ? t0 : null;
+  // over a card: drop on the left half = before it, right half = after it. Over an empty pocket: there.
+  let side = '';
+  if (t && t.dataset.i !== undefined) { const r = t.getBoundingClientRect(); side = DRAG.x > r.left + r.width / 2 ? 'after' : 'before'; }
+  if (t !== DRAG.target || side !== DRAG.side) {
+    DRAG.target?.classList.remove('drop-target', 'drop-before', 'drop-after');
+    DRAG.target = t; DRAG.side = side;
+    t?.classList.add(side ? 'drop-' + side : 'drop-target');
   }
+  const bar = $('#dropbar');   // the line in the gap where the card will go
+  if (t && side) {
+    const r = t.getBoundingClientRect(), gap = 4;
+    Object.assign(bar.style, { left: (side === 'before' ? r.left - 5 - gap - 3 : r.right + gap + 5 - 3) + 'px', top: r.top - 2 + 'px', height: r.height + 4 + 'px' });
+    bar.classList.add('on');
+  } else bar.classList.remove('on');
 }
 function dragLoop() {   // scroll the page when the finger is near the top or bottom edge
   if (!DRAG.active) return;
-  const edge = 80, bottom = innerHeight - $('#trash').offsetHeight;
+  const edge = 80, low = 140, bottom = innerHeight;   // a wider zone at the bottom, where thumbs rest
   let v = 0;
   if (DRAG.y < edge) v = -Math.ceil((edge - DRAG.y) / 6);
-  else if (DRAG.y > bottom - edge && DRAG.y < bottom) v = Math.ceil((DRAG.y - (bottom - edge)) / 6);
+  else if (DRAG.y > bottom - low && DRAG.y < bottom && !DRAG.trash) v = Math.ceil((DRAG.y - (bottom - low)) / 4);
   if (v) { window.scrollBy(0, v); dragMoveGhost(); }
   DRAG.raf = requestAnimationFrame(dragLoop);
 }
 /* Where does the dragged item land? Returns the index to insert at (after removing it). */
 function dropIndex(b, from, target) {
   const L = layout(b);
-  if (target.dataset.i !== undefined) return { at: +target.dataset.i, sec: b.items[+target.dataset.i].sec, before: true };
+  if (target.dataset.i !== undefined) { const i = +target.dataset.i; return { at: DRAG.side === 'after' ? i + 1 : i, sec: b.items[i].sec }; }
   // A blank pocket: put it right after the last item placed before that pocket.
   const page = target.closest('.page'), pageIdx = +page.dataset.side, k = [...page.querySelectorAll('.pk')].indexOf(target);
   const pos = pageIdx * L.P + k;
   let best = -1, bestPos = -1;
   b.items.forEach((it, i) => { if (L.at[i] >= 0 && L.at[i] < pos && L.at[i] > bestPos) { bestPos = L.at[i]; best = i; } });
-  return { at: best + 1, sec: best >= 0 ? b.items[best].sec : b.items[0].sec, before: false };
+  return { at: best + 1, sec: best >= 0 ? b.items[best].sec : b.items[0].sec };
 }
 /* Is this part of the binder a set in number order? (whole sets and card ranges) */
 // Which basic-energy type each card in a set is. One small request per type; remembered per set.
@@ -1530,14 +1551,13 @@ function dragDrop() {
   if (!b || !target || from < 0) return;
   const snapshot = JSON.stringify({ items: b.items, sections: b.sections });
   const d = dropIndex(b, from, target);
-  if (d.before && d.at === from) return;
+  if (d.at === from || d.at === from + 1) return;   // dropped right where it already was
   confirmOrder(b, [b.items[from].sec, d.sec], () => applyDrop(b, from, d, snapshot));
 }
 function applyDrop(b, from, d, snapshot) {
   const [it] = b.items.splice(from, 1);
   let at = d.at;
-  if (!d.before && from < at) at--;          // removing the card shifted everything after it
-  if (at === from && d.before) { b.items.splice(from, 0, it); return; }
+  if (from < at) at--;          // removing the card shifted everything after it
   it.sec = d.sec;
   b.items.splice(Math.max(0, Math.min(at, b.items.length)), 0, it);
   save(); render();
@@ -1579,12 +1599,12 @@ document.addEventListener('contextmenu', e => { if (e.target.closest('.page .pk'
 
 /* ---------------- reorder binders on My binders ----------------
    Hold a binder (or drag it with a mouse) and move it up or down. The order is saved to the account. */
-const HD = { el: null, id: null, type: '', x0: 0, y0: 0, x: 0, y: 0, timer: 0, active: false, ghost: null, dy: 0, raf: 0 };
+const HD = { trash: false, el: null, id: null, type: '', x0: 0, y0: 0, x: 0, y: 0, timer: 0, active: false, ghost: null, dy: 0, raf: 0 };
 function hdReset() {
   clearTimeout(HD.timer); cancelAnimationFrame(HD.raf);
   HD.ghost?.remove(); HD.el?.classList.remove('lifted', 'pressing');
-  document.body.classList.remove('dragging');
-  Object.assign(HD, { el: null, id: null, active: false, ghost: null });
+  document.body.classList.remove('dragging'); $('#trash').classList.remove('hot');
+  Object.assign(HD, { el: null, id: null, active: false, ghost: null, trash: false });
 }
 function hdLift() {
   const el = HD.el; if (!el) return;
@@ -1600,6 +1620,9 @@ function hdLift() {
 function hdMove() {
   if (!HD.ghost) return;
   HD.ghost.style.transform = `translateY(${HD.y - HD.dy}px) scale(1.02)`;
+  const under = document.elementFromPoint(HD.x, HD.y), overTrash = !!(under && under.closest('#trash'));
+  if (overTrash !== HD.trash) { HD.trash = overTrash; $('#trash').classList.toggle('hot', overTrash); if (overTrash) try { navigator.vibrate?.(8); } catch (e) {} }
+  if (overTrash) return;
   // slide the lifted binder past whichever binder the finger is over
   const list = HD.el.parentElement, tiles = [...list.querySelectorAll('.btile[data-open]')];
   for (const t of tiles) {
@@ -1621,6 +1644,15 @@ function hdLoop() {   // scroll when the finger is near the top or bottom
   HD.raf = requestAnimationFrame(hdLoop);
 }
 function hdDrop() {
+  if (HD.trash) {
+    const id = HD.el.dataset.open, x = store.binders.find(y => y.id === id);
+    render();   // put the list back while we ask
+    return confirmBox('Delete binder?', `Delete <b>${esc(x.name)}</b> and its whole plan? This can't be undone.`, 'Delete', () => {
+      store.binders = store.binders.filter(y => y.id !== id); Sync.binderDeleted(id);
+      if (store.cur === id) store.cur = null;
+      save(); render(); toast('Binder deleted');
+    });
+  }
   const shown = [...HD.el.parentElement.querySelectorAll('.btile[data-open]')].map(t => t.dataset.open);
   const full = orderedBinders().map(b => b.id), slots = new Set(shown);
   let k = 0; const next = full.map(id => slots.has(id) ? shown[k++] : id);   // only the binders you can see move
